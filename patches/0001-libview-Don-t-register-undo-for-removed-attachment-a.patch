@@ -1,0 +1,82 @@
+From f54b3cc480477567f2f33d2bdfce945533909c29 Mon Sep 17 00:00:00 2001
+From: Cherifa Bochra Soltani <besho22.bcuc@gmail.com>
+Date: Fri, 18 Dec 2026 22:40:47 +0300
+Subject: [PATCH 1/4] libview: Don't register undo for removed attachment
+ annotations
+
+The PDF backend cannot add file attachment annotations back to a
+document: pdf_document_annotations_add_annotation() ends in
+g_assert_not_reached() for them. Undoing the removal of such an
+annotation therefore aborted the application.
+
+Do not register an undo action when an attachment annotation is removed,
+and do not offer the Undo button in the "Annotation deleted" toast, as
+it would undo an unrelated earlier action. Removing the annotation keeps
+working, it just is not undoable.
+
+Closes #707
+---
+ libview/context/pps-annotations-context.c |  7 ++++++-
+ shell/src/document_view/actions.rs        | 20 ++++++++++++--------
+ 2 files changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/libview/context/pps-annotations-context.c b/libview/context/pps-annotations-context.c
+index e6f70d6e1..b4ba4f6b3 100644
+--- a/libview/context/pps-annotations-context.c
++++ b/libview/context/pps-annotations-context.c
+@@ -806,7 +806,12 @@ pps_annotations_context_remove_annotation (PpsAnnotationsContext *self,
+ 
+ 	g_signal_handlers_disconnect_by_func (annot, annot_prop_changed_cb, self);
+ 
+-	pps_undo_context_add_action (priv->undo_context, PPS_UNDO_HANDLER (self), undoable);
++	/* The backends cannot add attachment annotations back to a document, so
++	 * the removal of such an annotation can not be undone. */
++	if (PPS_IS_ANNOTATION_ATTACHMENT (annot))
++		pps_annotations_context_free_action (undoable);
++	else
++		pps_undo_context_add_action (priv->undo_context, PPS_UNDO_HANDLER (self), undoable);
+ }
+ 
+ static void
+diff --git a/shell/src/document_view/actions.rs b/shell/src/document_view/actions.rs
+index 504822056..0a32370de 100644
+--- a/shell/src/document_view/actions.rs
++++ b/shell/src/document_view/actions.rs
+@@ -531,22 +531,26 @@ impl imp::PpsDocumentView {
+                     self,
+                     move |_, _, _| {
+                         if let Some(annot) = obj.annot.borrow().as_ref() {
++                            // Removing an attachment annotation can not be undone
++                            let undoable = !annot.is::<papers_document::AnnotationAttachment>();
+                             obj.annots_context.remove_annotation(annot);
+ 
+                             // Show toast notification with undo button
+                             let toast = adw::Toast::builder()
+                                 .title(gettext("Annotation deleted"))
+-                                .button_label(gettext("_Undo"))
+                                 .timeout(7)
+                                 .build();
+ 
+-                            toast.connect_button_clicked(glib::clone!(
+-                                #[weak]
+-                                obj,
+-                                move |_| {
+-                                    obj.undo_context.undo();
+-                                }
+-                            ));
++                            if undoable {
++                                toast.set_button_label(Some(&gettext("_Undo")));
++                                toast.connect_button_clicked(glib::clone!(
++                                    #[weak]
++                                    obj,
++                                    move |_| {
++                                        obj.undo_context.undo();
++                                    }
++                                ));
++                            }
+ 
+                             // Clear the stored reference when toast is dismissed
+                             toast.connect_dismissed(glib::clone!(
+-- 
+2.54.0 (Apple Git-157)
+

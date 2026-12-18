@@ -1,0 +1,301 @@
+From 72b8484306c3bbbe3bc575731199424207ebfbc6 Mon Sep 17 00:00:00 2001
+From: Cherifa Bochra Soltani <besho22.bcuc@gmail.com>
+Date: Fri, 18 Dec 2026 22:42:07 +0300
+Subject: [PATCH 4/4] shell: Make the annotation toolbar vertical and
+ touch-sized
+
+The annotation toolbar is a horizontal bar in the bottom right corner,
+which is hard to reach and to hit on touch devices.
+
+Dock it on the right edge, vertically centred, and stack its buttons.
+The tool popovers now open to the left, and the buttons are at least
+48x48 px. The zoom buttons no longer reserve room below themselves for
+the toolbar, and move left of it while the editing tools are shown.
+---
+ shell/resources/papers.css            | 11 ++++--
+ shell/resources/pps-document-view.blp | 48 +++++++++++++--------------
+ shell/src/document_view.rs            | 19 +++++------
+ shell/src/document_view/actions.rs    |  2 ++
+ 4 files changed, 42 insertions(+), 38 deletions(-)
+
+diff --git a/shell/resources/papers.css b/shell/resources/papers.css
+index abf4eb762..fe85eddf1 100644
+--- a/shell/resources/papers.css
++++ b/shell/resources/papers.css
+@@ -64,8 +64,15 @@ pps-view.inverted {
+ .box-circular.expanded > button {
+     border-radius:50px;
+     padding:0;
+-    margin-right:7px;
+-    margin-left: 6px;
++    margin-top: 6px;
++    margin-bottom: 7px;
++}
++/* Make the annotation toolbar buttons big enough for touch */
++.annot-toolbar button.circular,
++.annot-toolbar menubutton > button,
++.annot-toolbar toggle-group > toggle {
++    min-width: 48px;
++    min-height: 48px;
+ }
+ 
+ .padded > * > * {
+diff --git a/shell/resources/pps-document-view.blp b/shell/resources/pps-document-view.blp
+index 985969e3d..18b4c91d6 100644
+--- a/shell/resources/pps-document-view.blp
++++ b/shell/resources/pps-document-view.blp
+@@ -239,7 +239,7 @@ template $PpsDocumentView: Adw.BreakpointBin {
+               orientation: vertical;
+               spacing: 9;
+               margin-top: 18;
+-              margin-bottom: 70;
++              margin-bottom: 18;
+               margin-start: 18;
+               margin-end: 18;
+               halign: end;
+@@ -311,17 +311,18 @@ template $PpsDocumentView: Adw.BreakpointBin {
+               margin-start: 18;
+               margin-end: 18;
+               halign: end;
+-              valign: end;
++              valign: center;
+ 
+               styles [
+                 "zoom-overlay",
++                "annot-toolbar",
+               ]
+ 
+               Box {
+-                orientation: horizontal;
++                orientation: vertical;
+                 spacing: 0;
+-                halign: start;
+-                valign: end;
++                halign: center;
++                valign: center;
+ 
+                 styles [
+                   "box-circular",
+@@ -329,12 +330,12 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                 ]
+ 
+                 Revealer draw_revealer {
+-                  transition-type: slide_left;
++                  transition-type: slide_up;
+ 
+                   Box {
+                     spacing: 4;
+                     margin-start: 0;
+-                    orientation: horizontal;
++                    orientation: vertical;
+ 
+                     Button {
+                       can-focus: false;
+@@ -360,12 +361,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       ]
+                     }
+ 
+-                    Separator {}
++                    Separator {
++                      orientation: horizontal;
++                    }
+ 
+                     MenuButton {
+                       visible: bind $is_text(model.annotation-editing-state) as <bool>;
+                       can-focus: false;
+-                      direction: up;
++                      direction: left;
+                       tooltip-text: _("Choose Color");
+ 
+                       styles [
+@@ -385,7 +388,7 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       visible: bind $is_text(model.annotation-editing-state) as <bool>;
+                       can-focus: false;
+                       icon-name: "font-x-generic-symbolic";
+-                      direction: up;
++                      direction: left;
+                       tooltip-text: _("Font Settings");
+                       popover: text_font_popover;
+ 
+@@ -409,7 +412,7 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       };
+ 
+                       tooltip-text: _("Choose Color");
+-                      direction: up;
++                      direction: left;
+                       popover: highlight_color_popover;
+                     }
+ 
+@@ -423,7 +426,7 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       ]
+ 
+                       tooltip-text: _("Highlight Stroke Size");
+-                      direction: up;
++                      direction: left;
+                       popover: highlight_stroke_popover;
+                     }
+ 
+@@ -441,7 +444,7 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       };
+ 
+                       tooltip-text: _("Choose Color");
+-                      direction: up;
++                      direction: left;
+                       popover: pencil_color_popover;
+                     }
+ 
+@@ -454,7 +457,7 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       ]
+ 
+                       icon-name: "stroke-2-symbolic";
+-                      direction: up;
++                      direction: left;
+                       tooltip-text: _("Pencil Size");
+                       popover: pencil_stroke_popover;
+                     }
+@@ -469,7 +472,7 @@ template $PpsDocumentView: Adw.BreakpointBin {
+ 
+                       tooltip-text: _("Eraser Settings");
+                       icon-name: "cogged-wheel-symbolic";
+-                      direction: up;
++                      direction: left;
+                       menu-model: eraser-settings-menu;
+                     }
+ 
+@@ -482,12 +485,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       ]
+ 
+                       icon-name: "stroke-2-symbolic";
+-                      direction: up;
++                      direction: left;
+                       tooltip-text: _("Change Eraser Radius");
+                       popover: eraser_radius_popover;
+                     }
+ 
+-                    Separator {}
++                    Separator {
++                      orientation: horizontal;
++                    }
+ 
+                     Adw.ToggleGroup tool_switcher {
+                       active-name: bind annotation-model.active-tool-str bidirectional;
+@@ -497,7 +502,7 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                         "round",
+                       ]
+ 
+-                      orientation: horizontal;
++                      orientation: vertical;
+ 
+                       Adw.Toggle {
+                         icon-name: "text-insert-symbolic";
+@@ -936,7 +941,6 @@ menu document_menu {
+ }
+ 
+ Popover text_font_popover {
+-  margin-start: 6;
+   has-arrow: false;
+ 
+   Box {
+@@ -967,7 +971,6 @@ Popover text_font_popover {
+ }
+ 
+ Popover text_color_popover {
+-  margin-start: 6;
+   has-arrow: false;
+ 
+   Box {
+@@ -1053,7 +1056,6 @@ Popover text_color_popover {
+ }
+ 
+ Popover highlight_color_popover {
+-  margin-start: 6;
+   has-arrow: false;
+ 
+   Box {
+@@ -1144,7 +1146,6 @@ Popover highlight_color_popover {
+ }
+ 
+ Popover highlight_stroke_popover {
+-  margin-start: 6;
+   has-arrow: false;
+ 
+   Box {
+@@ -1202,7 +1203,6 @@ Popover highlight_stroke_popover {
+ }
+ 
+ Popover pencil_color_popover {
+-  margin-start: 6;
+   has-arrow: false;
+ 
+   Box {
+@@ -1301,7 +1301,6 @@ Popover pencil_color_popover {
+ }
+ 
+ Popover pencil_stroke_popover {
+-  margin-start: 6;
+   has-arrow: false;
+ 
+   Box {
+@@ -1360,7 +1359,6 @@ Popover pencil_stroke_popover {
+ }
+ 
+ Popover eraser_radius_popover {
+-  margin-start: 6;
+   has-arrow: false;
+ 
+   Box {
+diff --git a/shell/src/document_view.rs b/shell/src/document_view.rs
+index 1d668ab3e..ef37684f6 100644
+--- a/shell/src/document_view.rs
++++ b/shell/src/document_view.rs
+@@ -344,14 +344,14 @@ mod imp {
+ 
+             let eraser_settings_popover = self.eraser_settings_button.popover().unwrap();
+             eraser_settings_popover.set_has_arrow(false);
+-            eraser_settings_popover.set_offset(0, -8);
+-            self.eraser_radius_popover.set_offset(0, -8);
+-            self.pencil_stroke_popover.set_offset(0, -8);
+-            self.pencil_color_popover.set_offset(0, -8);
+-            self.highlight_stroke_popover.set_offset(0, -8);
+-            self.highlight_color_popover.set_offset(0, -8);
+-            self.text_font_popover.set_offset(0, -8);
+-            self.text_color_popover.set_offset(0, -8);
++            eraser_settings_popover.set_offset(-8, 0);
++            self.eraser_radius_popover.set_offset(-8, 0);
++            self.pencil_stroke_popover.set_offset(-8, 0);
++            self.pencil_color_popover.set_offset(-8, 0);
++            self.highlight_stroke_popover.set_offset(-8, 0);
++            self.highlight_color_popover.set_offset(-8, 0);
++            self.text_font_popover.set_offset(-8, 0);
++            self.text_color_popover.set_offset(-8, 0);
+         }
+     }
+ 
+@@ -522,11 +522,8 @@ mod imp {
+                 .is_some_and(|d| d.can_add_annotation())
+             {
+                 self.annot_toolbar.set_visible(true);
+-                self.zoom_toolbar.set_margin_bottom(70);
+             } else {
+                 self.annot_toolbar.set_visible(false);
+-                self.zoom_toolbar
+-                    .set_margin_bottom(self.annot_toolbar.margin_bottom());
+             }
+         }
+ 
+diff --git a/shell/src/document_view/actions.rs b/shell/src/document_view/actions.rs
+index dfb80eab7..ee6b96481 100644
+--- a/shell/src/document_view/actions.rs
++++ b/shell/src/document_view/actions.rs
+@@ -1344,6 +1344,8 @@ impl imp::PpsDocumentView {
+     }
+ 
+     pub(super) fn update_edit_toolbar_visibility(&self, visible: bool) {
++        // Make room for the toolbar docked on the right edge: its width plus a gap
++        self.zoom_toolbar.set_margin_end(if visible { 84 } else { 18 });
+         if visible {
+             self.draw_revealer.set_reveal_child(true);
+             self.draw_revealer
+-- 
+2.54.0 (Apple Git-157)
+

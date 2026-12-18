@@ -1,0 +1,147 @@
+From aef0081c8ac8cd0ad1c4006b3256a7b8889a5dee Mon Sep 17 00:00:00 2001
+From: Cherifa Bochra Soltani <besho22.bcuc@gmail.com>
+Date: Fri, 18 Dec 2026 22:41:08 +0300
+Subject: [PATCH 2/4] libview: Add can-undo and can-redo properties to
+ PpsUndoContext
+
+Let user interfaces reflect whether there is something to undo or redo,
+for example to enable or disable buttons. The properties are notified
+whenever an action is added, after undoing or redoing, and when the
+document changes and the stacks are cleared.
+
+The properties are additive, the API and ABI of the library are
+otherwise unchanged.
+---
+ libview/context/pps-undo-context.c | 56 ++++++++++++++++++++++++++++++
+ 1 file changed, 56 insertions(+)
+
+diff --git a/libview/context/pps-undo-context.c b/libview/context/pps-undo-context.c
+index 34aaf9a0f..0c24eee2f 100644
+--- a/libview/context/pps-undo-context.c
++++ b/libview/context/pps-undo-context.c
+@@ -72,8 +72,12 @@ static guint signals[N_SIGNALS];
+ enum {
+ 	PROP_0,
+ 	PROP_DOCUMENT_MODEL,
++	PROP_CAN_UNDO,
++	PROP_CAN_REDO,
+ 	NUM_PROPERTIES
+ };
++
++static GParamSpec *properties[NUM_PROPERTIES];
+ G_DEFINE_TYPE (PpsUndoContext, pps_undo_context, G_TYPE_OBJECT)
+ 
+ static void
+@@ -84,12 +88,21 @@ pps_undo_action_free (PpsUndoAction *action)
+ 	g_free (action);
+ }
+ 
++static void
++pps_undo_context_notify_stacks (PpsUndoContext *context)
++{
++	g_object_notify_by_pspec (G_OBJECT (context), properties[PROP_CAN_UNDO]);
++	g_object_notify_by_pspec (G_OBJECT (context), properties[PROP_CAN_REDO]);
++}
++
+ static void
+ pps_undo_context_document_changed (GObject *gobject, GParamSpec *pspec, gpointer user_data)
+ {
+ 	PpsUndoContext *context = PPS_UNDO_CONTEXT (user_data);
+ 	g_queue_clear_full (context->undo_stack, (GDestroyNotify) pps_undo_action_free);
+ 	g_queue_clear_full (context->redo_stack, (GDestroyNotify) pps_undo_action_free);
++
++	pps_undo_context_notify_stacks (context);
+ }
+ 
+ static void
+@@ -129,6 +142,12 @@ pps_undo_context_get_property (GObject *object, guint property_id, GValue *value
+ 	case PROP_DOCUMENT_MODEL:
+ 		g_value_set_object (value, context->document_model);
+ 		break;
++	case PROP_CAN_UNDO:
++		g_value_set_boolean (value, !g_queue_is_empty (context->undo_stack));
++		break;
++	case PROP_CAN_REDO:
++		g_value_set_boolean (value, !g_queue_is_empty (context->redo_stack));
++		break;
+ 	default:
+ 		G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
+ 		break;
+@@ -152,6 +171,36 @@ pps_undo_context_class_init (PpsUndoContextClass *klass)
+ 	                                                      PPS_TYPE_DOCUMENT_MODEL,
+ 	                                                      G_PARAM_CONSTRUCT_ONLY | G_PARAM_READWRITE));
+ 
++	/**
++	 * PpsUndoContext:can-undo:
++	 *
++	 * Whether there is an action on the undo stack.
++	 *
++	 * Since: 52.0
++	 */
++	properties[PROP_CAN_UNDO] =
++	    g_param_spec_boolean ("can-undo",
++	                          "Can undo",
++	                          "Whether there is an action that can be undone",
++	                          FALSE,
++	                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++	g_object_class_install_property (object_class, PROP_CAN_UNDO, properties[PROP_CAN_UNDO]);
++
++	/**
++	 * PpsUndoContext:can-redo:
++	 *
++	 * Whether there is an action on the redo stack.
++	 *
++	 * Since: 52.0
++	 */
++	properties[PROP_CAN_REDO] =
++	    g_param_spec_boolean ("can-redo",
++	                          "Can redo",
++	                          "Whether there is an action that can be redone",
++	                          FALSE,
++	                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
++	g_object_class_install_property (object_class, PROP_CAN_REDO, properties[PROP_CAN_REDO]);
++
+ 	/**
+ 	 * PpsUndoContext::stacks-changed:
+ 	 * @context: the #PpsUndoContext
+@@ -218,6 +267,7 @@ pps_undo_context_add_action (PpsUndoContext *context, PpsUndoHandler *handler, g
+ 	g_queue_push_head (queue, action);
+ 
+ 	g_signal_emit (context, signals[SIGNAL_STACKS_CHANGED], 0, handler);
++	pps_undo_context_notify_stacks (context);
+ }
+ 
+ /**
+@@ -237,11 +287,14 @@ pps_undo_context_undo (PpsUndoContext *context)
+ 
+ 	PpsUndoAction *action = g_queue_pop_head (context->undo_stack);
+ 	if (action) {
++		g_object_freeze_notify (G_OBJECT (context));
+ 		context->undo_state = PPS_UNDO_CONTEXT_STATE_UNDOING;
+ 		pps_undo_handler_undo (action->handler, action->data);
+ 		pps_undo_handler_free_action (action->handler, action->data);
+ 		g_free (action);
+ 		context->undo_state = PPS_UNDO_CONTEXT_STATE_NORMAL;
++		pps_undo_context_notify_stacks (context);
++		g_object_thaw_notify (G_OBJECT (context));
+ 	} else {
+ 		g_debug ("Undo stack empty");
+ 	}
+@@ -260,11 +313,14 @@ pps_undo_context_redo (PpsUndoContext *context)
+ 
+ 	PpsUndoAction *action = g_queue_pop_head (context->redo_stack);
+ 	if (action) {
++		g_object_freeze_notify (G_OBJECT (context));
+ 		context->undo_state = PPS_UNDO_CONTEXT_STATE_REDOING;
+ 		pps_undo_handler_undo (action->handler, action->data);
+ 		pps_undo_handler_free_action (action->handler, action->data);
+ 		g_free (action);
+ 		context->undo_state = PPS_UNDO_CONTEXT_STATE_NORMAL;
++		pps_undo_context_notify_stacks (context);
++		g_object_thaw_notify (G_OBJECT (context));
+ 	} else {
+ 		g_debug ("Redo stack empty");
+ 	}
+-- 
+2.54.0 (Apple Git-157)
+

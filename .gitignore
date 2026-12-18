@@ -1,0 +1,6 @@
+build/
+out/
+*.rpm
+*.src.rpm
+*.orig
+*.rej

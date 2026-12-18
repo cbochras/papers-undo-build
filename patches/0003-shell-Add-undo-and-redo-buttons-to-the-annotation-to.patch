@@ -1,0 +1,101 @@
+From 816f0a942ad0ab0782a206bbbd48e5df51ac10cd Mon Sep 17 00:00:00 2001
+From: Cherifa Bochra Soltani <besho22.bcuc@gmail.com>
+Date: Fri, 18 Dec 2026 22:41:39 +0300
+Subject: [PATCH 3/4] shell: Add undo and redo buttons to the annotation
+ toolbar
+
+The only way to undo or redo an annotation change is currently through
+Ctrl+Z and Ctrl+Shift+Z, which are not discoverable and can not be used
+on touch devices without a keyboard.
+
+Add Undo and Redo buttons to the toolbar shown while editing. They
+activate the existing doc.undo and doc.redo actions, which are now
+enabled only when the undo context has something to undo or redo.
+---
+ shell/resources/pps-document-view.blp | 26 ++++++++++++++++++++++++++
+ shell/src/document_view.rs            | 15 +++++++++++++++
+ shell/src/document_view/actions.rs    |  5 +++++
+ 3 files changed, 46 insertions(+)
+
+diff --git a/shell/resources/pps-document-view.blp b/shell/resources/pps-document-view.blp
+index 6f27cd96a..985969e3d 100644
+--- a/shell/resources/pps-document-view.blp
++++ b/shell/resources/pps-document-view.blp
+@@ -336,6 +336,32 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                     margin-start: 0;
+                     orientation: horizontal;
+ 
++                    Button {
++                      can-focus: false;
++                      action-name: "doc.undo";
++                      icon-name: "arrow-hook-left-horizontal2-symbolic";
++                      tooltip-text: _("Undo");
++
++                      styles [
++                        "flat",
++                        "circular",
++                      ]
++                    }
++
++                    Button {
++                      can-focus: false;
++                      action-name: "doc.redo";
++                      icon-name: "arrow-turn-right-horizontal2-symbolic";
++                      tooltip-text: _("Redo");
++
++                      styles [
++                        "flat",
++                        "circular",
++                      ]
++                    }
++
++                    Separator {}
++
+                     MenuButton {
+                       visible: bind $is_text(model.annotation-editing-state) as <bool>;
+                       can-focus: false;
+diff --git a/shell/src/document_view.rs b/shell/src/document_view.rs
+index aad7da726..1d668ab3e 100644
+--- a/shell/src/document_view.rs
++++ b/shell/src/document_view.rs
+@@ -327,6 +327,21 @@ mod imp {
+                 }
+             ));
+ 
++            // Only enable the undo and redo actions when there is something to undo or redo
++            for property in ["can-undo", "can-redo"] {
++                self.undo_context.connect_notify_local(
++                    Some(property),
++                    glib::clone!(
++                        #[weak(rename_to = obj)]
++                        self,
++                        move |_, _| {
++                            obj.update_undo_redo_actions();
++                        }
++                    ),
++                );
++            }
++            self.update_undo_redo_actions();
++
+             let eraser_settings_popover = self.eraser_settings_button.popover().unwrap();
+             eraser_settings_popover.set_has_arrow(false);
+             eraser_settings_popover.set_offset(0, -8);
+diff --git a/shell/src/document_view/actions.rs b/shell/src/document_view/actions.rs
+index 0a32370de..dfb80eab7 100644
+--- a/shell/src/document_view/actions.rs
++++ b/shell/src/document_view/actions.rs
+@@ -32,6 +32,11 @@ impl imp::PpsDocumentView {
+         action.set_enabled(enabled);
+     }
+ 
++    pub(crate) fn update_undo_redo_actions(&self) {
++        self.set_action_enabled("undo", self.undo_context.property::<bool>("can-undo"));
++        self.set_action_enabled("redo", self.undo_context.property::<bool>("can-redo"));
++    }
++
+     pub(crate) fn set_action_state(&self, name: &str, state: &glib::Variant) {
+         self.document_action_group.change_action_state(name, state)
+     }
+-- 
+2.54.0 (Apple Git-157)
+
