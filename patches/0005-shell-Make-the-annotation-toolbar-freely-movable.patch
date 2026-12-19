@@ -1,0 +1,260 @@
+From 86e2add604a94f22a50845d56b5dbf22eecb6685 Mon Sep 17 00:00:00 2001
+From: Cherifa Bochra Soltani <besho22.bcuc@gmail.com>
+Date: Sat, 19 Dec 2026 18:31:16 +0300
+Subject: [PATCH 5/5] shell: Make the annotation toolbar freely movable
+
+The vertical annotation toolbar is docked on the right edge, which gets
+in the way of the document and of the zoom buttons. Add a grip at the
+top of the bar that can be dragged with a finger, pen or mouse to place
+the toolbar anywhere over the document view.
+
+The position is kept as fractions of the free space, so it stays inside
+the visible area when the window is resized or rotated, and is saved in
+the new annot-toolbar-position key of org.gnome.Papers.Default. A saved
+value outside 0..1 selects the default centre of the right edge. The
+tool popovers open to the left when the toolbar is on the right half
+and to the right when it is on the left half.
+---
+ data/org.gnome.Papers.gschema.xml     |   5 +
+ shell/resources/papers.css            |   6 +
+ shell/resources/pps-document-view.blp |  14 +++
+ shell/src/document_view.rs            | 151 ++++++++++++++++++++++++++
+ 4 files changed, 176 insertions(+)
+
+diff --git a/data/org.gnome.Papers.gschema.xml b/data/org.gnome.Papers.gschema.xml
+index 46f42b3..0e1c463 100644
+--- a/data/org.gnome.Papers.gschema.xml
++++ b/data/org.gnome.Papers.gschema.xml
+@@ -110,6 +110,11 @@
+       <summary>Last used signature ID</summary>
+       <description>ID of the signature most recently used for manual signing</description>
+     </key>
++    <key name="annot-toolbar-position" type="(dd)">
++      <default>(-1.0, -1.0)</default>
++      <summary>Position of the floating annotation toolbar</summary>
++      <description>Horizontal and vertical position of the annotation toolbar, each as a fraction between 0 and 1 of the space available over the document view. A value outside that range selects the default position at the centre of the right edge.</description>
++    </key>
+     <key name="signature-scale" type="d">
+       <default>0.0</default>
+       <summary>Last placed signature scale</summary>
+diff --git a/shell/resources/papers.css b/shell/resources/papers.css
+index fe85edd..7a0fdad 100644
+--- a/shell/resources/papers.css
++++ b/shell/resources/papers.css
+@@ -75,6 +75,12 @@ pps-view.inverted {
+     min-height: 48px;
+ }
+ 
++/* Grip used to drag the annotation toolbar */
++.annot-grip {
++    min-width: 48px;
++    min-height: 24px;
++    opacity: 0.6;
++}
+ .padded > * > * {
+     padding:6px;
+ }
+diff --git a/shell/resources/pps-document-view.blp b/shell/resources/pps-document-view.blp
+index 18b4c91..761dde4 100644
+--- a/shell/resources/pps-document-view.blp
++++ b/shell/resources/pps-document-view.blp
+@@ -329,6 +329,20 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                   "card",
+                 ]
+ 
++                Box annot_grip {
++                  halign: center;
++                  tooltip-text: _("Move toolbar");
++                  styles [
++                    "annot-grip",
++                  ]
++                  accessibility {
++                    label: _("Move toolbar");
++                  }
++                  Image {
++                    icon-name: "list-drag-handle-symbolic";
++                    pixel-size: 16;
++                  }
++                }
+                 Revealer draw_revealer {
+                   transition-type: slide_up;
+ 
+diff --git a/shell/src/document_view.rs b/shell/src/document_view.rs
+index ef37684..fc2f2f7 100644
+--- a/shell/src/document_view.rs
++++ b/shell/src/document_view.rs
+@@ -74,6 +74,11 @@ mod imp {
+         #[template_child]
+         pub(super) annot_toolbar: TemplateChild<gtk::Box>,
+         #[template_child]
++        pub(super) annot_grip: TemplateChild<gtk::Box>,
++        /// Position of the annotation toolbar as fractions of the free space, None = default
++        pub(super) annot_toolbar_pos: Cell<Option<(f64, f64)>>,
++        pub(super) annot_toolbar_drag_start: Cell<(f64, f64)>,
++        #[template_child]
+         pub(super) zoom_toolbar: TemplateChild<gtk::Box>,
+ 
+         // Ink and text tools
+@@ -352,6 +357,7 @@ mod imp {
+             self.highlight_color_popover.set_offset(-8, 0);
+             self.text_font_popover.set_offset(-8, 0);
+             self.text_color_popover.set_offset(-8, 0);
++            self.setup_annot_toolbar_drag();
+         }
+     }
+ 
+@@ -418,6 +424,151 @@ mod imp {
+             self.document().is_none()
+         }
+ 
++        /// Free space around the toolbar inside the overlay: (overlay size, toolbar size)
++        fn annot_toolbar_sizes(&self, overlay: &gtk::Overlay) -> ((f64, f64), (f64, f64)) {
++            // measure() includes the margins of the toolbar
++            let (_, w, _, _) = self.annot_toolbar.measure(gtk::Orientation::Horizontal, -1);
++            let (_, h, _, _) = self.annot_toolbar.measure(gtk::Orientation::Vertical, w);
++            (
++                (overlay.width() as f64, overlay.height() as f64),
++                (w as f64, h as f64),
++            )
++        }
++
++        fn annot_toolbar_fraction(&self) -> (f64, f64) {
++            // Default: centred on the right edge
++            self.annot_toolbar_pos.get().unwrap_or((1.0, 0.5))
++        }
++
++        /// Allocation of the toolbar: the stored fractions are clamped to the visible
++        /// area every time, so resizing or rotating can never push it out of reach
++        fn annot_toolbar_rect(&self, overlay: &gtk::Overlay) -> gdk::Rectangle {
++            let ((ow, oh), (w, h)) = self.annot_toolbar_sizes(overlay);
++            let (fx, fy) = self.annot_toolbar_fraction();
++            let x = fx.clamp(0.0, 1.0) * (ow - w).max(0.0);
++            let y = fy.clamp(0.0, 1.0) * (oh - h).max(0.0);
++            gdk::Rectangle::new(x.round() as i32, y.round() as i32, w as i32, h as i32)
++        }
++
++        /// Popovers open towards the side of the toolbar that has more room
++        fn update_annot_popover_sides(&self) {
++            let (direction, offset) = if self.annot_toolbar_fraction().0 >= 0.5 {
++                (gtk::ArrowType::Left, -8)
++            } else {
++                (gtk::ArrowType::Right, 8)
++            };
++            fn visit(widget: &gtk::Widget, direction: gtk::ArrowType, offset: i32) {
++                if let Some(button) = widget.downcast_ref::<gtk::MenuButton>() {
++                    button.set_direction(direction);
++                    if let Some(popover) = button.popover() {
++                        popover.set_offset(offset, 0);
++                    }
++                    return;
++                }
++                let mut child = widget.first_child();
++                while let Some(c) = child {
++                    visit(&c, direction, offset);
++                    child = c.next_sibling();
++                }
++            }
++            visit(self.annot_toolbar.upcast_ref(), direction, offset);
++        }
++
++        fn setup_annot_toolbar_drag(&self) {
++            use glib::prelude::ToVariant;
++            let Some(overlay) = self
++                .annot_toolbar
++                .parent()
++                .and_downcast::<gtk::Overlay>()
++            else {
++                return;
++            };
++            // Saved position: fractions in 0..=1, anything else means the default
++            if let Some((x, y)) = self
++                .default_settings
++                .value("annot-toolbar-position")
++                .get::<(f64, f64)>()
++            {
++                if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
++                    self.annot_toolbar_pos.set(Some((x, y)));
++                }
++            }
++            self.update_annot_popover_sides();
++            overlay.connect_get_child_position(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                #[upgrade_or]
++                None,
++                move |overlay, child| {
++                    if child != obj.annot_toolbar.upcast_ref::<gtk::Widget>() {
++                        return None;
++                    }
++                    Some(obj.annot_toolbar_rect(overlay))
++                }
++            ));
++            // The gesture sits on the overlay, which does not move while dragging, and
++            // only claims sequences that start on the grip: buttons, scrolling and
++            // pinch zoom elsewhere are not affected.
++            let drag = gtk::GestureDrag::new();
++            drag.set_propagation_phase(gtk::PropagationPhase::Capture);
++            drag.connect_drag_begin(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                #[weak]
++                overlay,
++                move |gesture, x, y| {
++                    let on_grip = obj
++                        .annot_grip
++                        .compute_bounds(&overlay)
++                        .is_some_and(|b| b.contains_point(&graphene::Point::new(x as f32, y as f32)));
++                    if !on_grip {
++                        gesture.set_state(gtk::EventSequenceState::Denied);
++                        return;
++                    }
++                    gesture.set_state(gtk::EventSequenceState::Claimed);
++                    let r = obj.annot_toolbar_rect(&overlay);
++                    obj.annot_toolbar_drag_start
++                        .set((r.x() as f64, r.y() as f64));
++                }
++            ));
++            drag.connect_drag_update(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                #[weak]
++                overlay,
++                move |_, dx, dy| {
++                    let ((ow, oh), (w, h)) = obj.annot_toolbar_sizes(&overlay);
++                    let (sx, sy) = obj.annot_toolbar_drag_start.get();
++                    let frac = |pos: f64, free: f64| {
++                        if free > 0.0 {
++                            (pos / free).clamp(0.0, 1.0)
++                        } else {
++                            0.0
++                        }
++                    };
++                    obj.annot_toolbar_pos.set(Some((
++                        frac(sx + dx, ow - w),
++                        frac(sy + dy, oh - h),
++                    )));
++                    overlay.queue_allocate();
++                }
++            ));
++            drag.connect_drag_end(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                move |_, _, _| {
++                    obj.update_annot_popover_sides();
++                    if let Some(pos) = obj.annot_toolbar_pos.get() {
++                        let _ = obj
++                            .default_settings
++                            .set_value("annot-toolbar-position", &pos.to_variant());
++                        obj.default_settings.apply();
++                    }
++                }
++            ));
++            overlay.add_controller(drag);
++        }
++
+         fn save_settings(&self) {
+             use glib::translate::IntoGlib;
+ 
+-- 
+2.54.0 (Apple Git-157)
+
