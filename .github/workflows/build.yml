@@ -35,13 +35,15 @@ jobs:
 
       - name: Check release ordering
         run: |
-          rc=0; rpmdev-vercmp 0:51.1-1.fc45 0:51.1-1.fc45.yb3 || rc=$?
+          rc=0; rpmdev-vercmp 0:51.1-1.fc45 0:51.1-1.fc45.yb4 || rc=$?
           test "$rc" -eq 12   # second argument is newer
           rc=0; rpmdev-vercmp 0:51.1-1.fc45.yb1 0:51.1-1.fc45.yb2 || rc=$?
           test "$rc" -eq 12
           rc=0; rpmdev-vercmp 0:51.1-1.fc45.yb2 0:51.1-1.fc45.yb3 || rc=$?
           test "$rc" -eq 12
-          rc=0; rpmdev-vercmp 0:51.1-1.fc45.yb3 0:51.2-1.fc45 || rc=$?
+          rc=0; rpmdev-vercmp 0:51.1-1.fc45.yb3 0:51.1-1.fc45.yb4 || rc=$?
+          test "$rc" -eq 12
+          rc=0; rpmdev-vercmp 0:51.1-1.fc45.yb4 0:51.2-1.fc45 || rc=$?
           test "$rc" -eq 12
 
       - name: Install build dependencies
@@ -72,7 +74,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: papers-yb3-fc45
+          name: papers-yb4-fc45
           path: out/
           if-no-files-found: error
           retention-days: 30

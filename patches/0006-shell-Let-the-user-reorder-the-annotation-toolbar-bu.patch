@@ -1,0 +1,881 @@
+From 409d55c23d32b49c8d553be3239117b6d14d117b Mon Sep 17 00:00:00 2001
+From: Cherifa Bochra Soltani <besho22.bcuc@gmail.com>
+Date: Sat, 19 Dec 2026 20:03:15 +0300
+Subject: [PATCH 6/6] shell: Let the user reorder the annotation toolbar
+ buttons
+
+Long press an Undo, Redo, tool or context button of the annotation
+toolbar to lift it, drag it up or down inside the bar and release to drop
+it. A normal tap keeps its action. The handle and the edit button stay on
+top and cannot be moved. The order is stored in the new GSettings key
+annot-toolbar-order (as, empty means the default order).
+
+The four tools become standalone toggle buttons in one radio group, so
+every item is a direct child of one box and can be moved. They are kept in
+sync with annotation-model:active-tool-str from Rust.
+
+The two separators are shown only in the default order. Releasing the
+press outside the bar, or a cancelled sequence, restores the order from
+before the lift.
+
+Long press on the edit button, right click on an item, or the Menu key
+open a "Reset toolbar order" popover. Alt+Up and Alt+Down move the focused
+item. Items get accessible names and a description of the gesture.
+
+Pick insensitive widgets in the toolbar move gesture, so a greyed-out
+Undo or Redo does not start moving the whole bar.
+---
+ data/org.gnome.Papers.gschema.xml     |   5 +
+ shell/resources/papers.css            |  12 +-
+ shell/resources/pps-document-view.blp | 143 ++++++--
+ shell/src/document_view.rs            | 484 +++++++++++++++++++++++++-
+ 4 files changed, 608 insertions(+), 36 deletions(-)
+
+diff --git a/data/org.gnome.Papers.gschema.xml b/data/org.gnome.Papers.gschema.xml
+index 0e1c463..011ac7f 100644
+--- a/data/org.gnome.Papers.gschema.xml
++++ b/data/org.gnome.Papers.gschema.xml
+@@ -115,6 +115,11 @@
+       <summary>Position of the floating annotation toolbar</summary>
+       <description>Horizontal and vertical position of the annotation toolbar, each as a fraction between 0 and 1 of the space available over the document view. A value outside that range selects the default position at the centre of the right edge.</description>
+     </key>
++    <key name="annot-toolbar-order" type="as">
++      <default>[]</default>
++      <summary>Order of the buttons in the annotation toolbar</summary>
++      <description>Names of the annotation toolbar buttons in the order they are shown, from top to bottom. An empty list selects the default order. Unknown names are ignored and missing ones are appended in the default order.</description>
++    </key>
+     <key name="signature-scale" type="d">
+       <default>0.0</default>
+       <summary>Last placed signature scale</summary>
+diff --git a/shell/resources/papers.css b/shell/resources/papers.css
+index acaac5d..65fccc2 100644
+--- a/shell/resources/papers.css
++++ b/shell/resources/papers.css
+@@ -69,12 +69,20 @@ pps-view.inverted {
+ }
+ /* Make the annotation toolbar buttons big enough for touch */
+ .annot-toolbar button.circular,
+-.annot-toolbar menubutton > button,
+-.annot-toolbar toggle-group > toggle {
++.annot-toolbar menubutton > button {
+     min-width: 38px;
+     min-height: 38px;
+ }
+ 
++/* Toolbar item that was lifted by a long press and is being dragged */
++.annot-toolbar .annot-lifted {
++    background-color: alpha(currentColor, 0.2);
++    box-shadow: 0 2px 8px alpha(black, 0.4);
++}
++/* Touch-sized entry of the reset popover */
++button.annot-reset {
++    min-height: 38px;
++}
+ /* Grip used to drag the annotation toolbar */
+ .annot-grip {
+     min-width: 38px;
+diff --git a/shell/resources/pps-document-view.blp b/shell/resources/pps-document-view.blp
+index b43ff57..d7ab30f 100644
+--- a/shell/resources/pps-document-view.blp
++++ b/shell/resources/pps-document-view.blp
+@@ -362,13 +362,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                 Revealer draw_revealer {
+                   transition-type: slide_up;
+ 
+-                  Box {
++                  Box annot_items {
+                     spacing: 2;
+                     margin-start: 0;
+                     orientation: vertical;
+ 
+                     Button {
+-                      can-focus: false;
++                      name: "annot-undo";
++                      focus-on-click: false;
+                       action-name: "doc.undo";
+                       icon-name: "arrow-hook-left-horizontal2-symbolic";
+                       tooltip-text: _("Undo");
+@@ -377,10 +378,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                         "flat",
+                         "circular",
+                       ]
++                      accessibility {
++                        label: _("Undo");
++                      }
+                     }
+ 
+                     Button {
+-                      can-focus: false;
++                      name: "annot-redo";
++                      focus-on-click: false;
+                       action-name: "doc.redo";
+                       icon-name: "arrow-turn-right-horizontal2-symbolic";
+                       tooltip-text: _("Redo");
+@@ -389,15 +394,19 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                         "flat",
+                         "circular",
+                       ]
++                      accessibility {
++                        label: _("Redo");
++                      }
+                     }
+ 
+-                    Separator {
++                    Separator annot_sep_history {
+                       orientation: horizontal;
+                     }
+ 
+                     MenuButton {
++                      name: "annot-text-color";
++                      focus-on-click: false;
+                       visible: bind $is_text(model.annotation-editing-state) as <bool>;
+-                      can-focus: false;
+                       direction: left;
+                       tooltip-text: _("Choose Color");
+ 
+@@ -412,11 +421,15 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       };
+ 
+                       popover: text_color_popover;
++                      accessibility {
++                        label: _("Text colour");
++                      }
+                     }
+ 
+                     MenuButton {
++                      name: "annot-text-font";
++                      focus-on-click: false;
+                       visible: bind $is_text(model.annotation-editing-state) as <bool>;
+-                      can-focus: false;
+                       icon-name: "font-x-generic-symbolic";
+                       direction: left;
+                       tooltip-text: _("Font Settings");
+@@ -426,9 +439,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                         "circular",
+                         "flat",
+                       ]
++                      accessibility {
++                        label: _("Font settings");
++                      }
+                     }
+ 
+                     MenuButton {
++                      name: "annot-highlight-color";
++                      focus-on-click: false;
+                       visible: bind $is_highlight((model.annotation-model as <$PpsAnnotationModel>).tool) as <bool>;
+ 
+                       styles [
+@@ -444,9 +462,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       tooltip-text: _("Choose Color");
+                       direction: left;
+                       popover: highlight_color_popover;
++                      accessibility {
++                        label: _("Highlight colour");
++                      }
+                     }
+ 
+                     MenuButton {
++                      name: "annot-highlight-stroke";
++                      focus-on-click: false;
+                       visible: bind $is_highlight((model.annotation-model as <$PpsAnnotationModel>).tool) as <bool>;
+                       icon-name: "stroke-2-symbolic";
+ 
+@@ -458,9 +481,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       tooltip-text: _("Highlight Stroke Size");
+                       direction: left;
+                       popover: highlight_stroke_popover;
++                      accessibility {
++                        label: _("Highlight stroke size");
++                      }
+                     }
+ 
+                     MenuButton {
++                      name: "annot-pencil-color";
++                      focus-on-click: false;
+                       visible: bind $is_pencil((model.annotation-model as <$PpsAnnotationModel>).tool) as <bool>;
+ 
+                       styles [
+@@ -476,9 +504,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       tooltip-text: _("Choose Color");
+                       direction: left;
+                       popover: pencil_color_popover;
++                      accessibility {
++                        label: _("Pencil colour");
++                      }
+                     }
+ 
+                     MenuButton {
++                      name: "annot-pencil-stroke";
++                      focus-on-click: false;
+                       visible: bind $is_pencil((model.annotation-model as <$PpsAnnotationModel>).tool) as <bool>;
+ 
+                       styles [
+@@ -490,9 +523,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       direction: left;
+                       tooltip-text: _("Pencil Size");
+                       popover: pencil_stroke_popover;
++                      accessibility {
++                        label: _("Pencil size");
++                      }
+                     }
+ 
+                     MenuButton eraser_settings_button {
++                      name: "annot-eraser-settings";
++                      focus-on-click: false;
+                       visible: bind $is_eraser((model.annotation-model as <$PpsAnnotationModel>).tool) as <bool>;
+ 
+                       styles [
+@@ -504,9 +542,14 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       icon-name: "cogged-wheel-symbolic";
+                       direction: left;
+                       menu-model: eraser-settings-menu;
++                      accessibility {
++                        label: _("Eraser settings");
++                      }
+                     }
+ 
+                     MenuButton {
++                      name: "annot-eraser-radius";
++                      focus-on-click: false;
+                       visible: bind $is_eraser((model.annotation-model as <$PpsAnnotationModel>).tool) as <bool>;
+ 
+                       styles [
+@@ -518,44 +561,68 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                       direction: left;
+                       tooltip-text: _("Change Eraser Radius");
+                       popover: eraser_radius_popover;
++                      accessibility {
++                        label: _("Eraser radius");
++                      }
+                     }
+ 
+-                    Separator {
++                    Separator annot_sep_tools {
+                       orientation: horizontal;
+                     }
+ 
+-                    Adw.ToggleGroup tool_switcher {
+-                      active-name: bind annotation-model.active-tool-str bidirectional;
+-
++                    ToggleButton annot_tool_text {
++                      name: "annot-tool-text";
++                      focus-on-click: false;
++                      icon-name: "text-insert-symbolic";
++                      tooltip-text: _("Insert Text");
+                       styles [
+                         "flat",
+-                        "round",
++                        "circular",
+                       ]
+-
+-                      orientation: vertical;
+-
+-                      Adw.Toggle {
+-                        icon-name: "text-insert-symbolic";
+-                        tooltip: _("Insert Text");
+-                        name: "text";
++                      accessibility {
++                        label: _("Insert text");
+                       }
+-
+-                      Adw.Toggle {
+-                        icon-name: "document-edit-symbolic";
+-                        tooltip: _("Draw");
+-                        name: "pencil";
++                    }
++                    ToggleButton annot_tool_pencil {
++                      name: "annot-tool-pencil";
++                      focus-on-click: false;
++                      icon-name: "document-edit-symbolic";
++                      tooltip-text: _("Draw");
++                      group: annot_tool_text;
++                      styles [
++                        "flat",
++                        "circular",
++                      ]
++                      accessibility {
++                        label: _("Draw");
+                       }
+-
+-                      Adw.Toggle {
+-                        icon-name: "marker-symbolic";
+-                        tooltip: _("Highlight");
+-                        name: "highlighter";
++                    }
++                    ToggleButton annot_tool_highlighter {
++                      name: "annot-tool-highlighter";
++                      focus-on-click: false;
++                      icon-name: "marker-symbolic";
++                      tooltip-text: _("Highlight");
++                      group: annot_tool_text;
++                      styles [
++                        "flat",
++                        "circular",
++                      ]
++                      accessibility {
++                        label: _("Highlight");
+                       }
+-
+-                      Adw.Toggle {
+-                        icon-name: "eraser4-symbolic";
+-                        tooltip: _("Erase Annotations");
+-                        name: "eraser";
++                    }
++                    ToggleButton annot_tool_eraser {
++                      name: "annot-tool-eraser";
++                      focus-on-click: false;
++                      icon-name: "eraser4-symbolic";
++                      tooltip-text: _("Erase Annotations");
++                      group: annot_tool_text;
++                      styles [
++                        "flat",
++                        "circular",
++                      ]
++                      accessibility {
++                        label: _("Erase annotations");
+                       }
+                     }
+                   }
+@@ -958,6 +1025,16 @@ menu document_menu {
+   }
+ }
+ 
++Popover annot_order_popover {
++  has-arrow: false;
++  child: Button annot_reset_order {
++    label: _("Reset toolbar order");
++    styles [
++      "flat",
++      "annot-reset",
++    ]
++  };
++}
+ Popover text_font_popover {
+   has-arrow: false;
+ 
+diff --git a/shell/src/document_view.rs b/shell/src/document_view.rs
+index 382b942..7731477 100644
+--- a/shell/src/document_view.rs
++++ b/shell/src/document_view.rs
+@@ -35,6 +35,25 @@ const GS_LAST_DOCUMENT_DIRECTORY: &str = "document-directory";
+ const GS_LAST_PICTURES_DIRECTORY: &str = "pictures-directory";
+ const GS_ALLOW_LINKS_CHANGE_ZOOM: &str = "allow-links-change-zoom";
+ 
++/// Default order of the reorderable annotation toolbar items, by widget name
++const ANNOT_DEFAULT_ORDER: [&str; 14] = [
++    "annot-undo",
++    "annot-redo",
++    "annot-text-color",
++    "annot-text-font",
++    "annot-highlight-color",
++    "annot-highlight-stroke",
++    "annot-pencil-color",
++    "annot-pencil-stroke",
++    "annot-eraser-settings",
++    "annot-eraser-radius",
++    "annot-tool-text",
++    "annot-tool-pencil",
++    "annot-tool-highlighter",
++    "annot-tool-eraser",
++];
++/// How far (in pixels) the pointer may leave the toolbar before a lift is cancelled
++const ANNOT_REORDER_CANCEL_MARGIN: f64 = 48.0;
+ mod imp {
+     use super::*;
+ 
+@@ -79,6 +98,31 @@ mod imp {
+         pub(super) annot_toolbar_pos: Cell<Option<(f64, f64)>>,
+         pub(super) annot_toolbar_drag_start: Cell<(f64, f64)>,
+         #[template_child]
++        pub(super) annot_items: TemplateChild<gtk::Box>,
++        #[template_child]
++        pub(super) annot_sep_history: TemplateChild<gtk::Separator>,
++        #[template_child]
++        pub(super) annot_sep_tools: TemplateChild<gtk::Separator>,
++        #[template_child]
++        pub(super) annot_tool_text: TemplateChild<gtk::ToggleButton>,
++        #[template_child]
++        pub(super) annot_tool_pencil: TemplateChild<gtk::ToggleButton>,
++        #[template_child]
++        pub(super) annot_tool_highlighter: TemplateChild<gtk::ToggleButton>,
++        #[template_child]
++        pub(super) annot_tool_eraser: TemplateChild<gtk::ToggleButton>,
++        #[template_child]
++        pub(super) annot_order_popover: TemplateChild<gtk::Popover>,
++        #[template_child]
++        pub(super) annot_reset_order: TemplateChild<gtk::Button>,
++        /// Item (or the edit button) under the current press, set when a press starts
++        pub(super) annot_reorder_armed: RefCell<Option<gtk::Widget>>,
++        pub(super) annot_reorder_start: Cell<(f64, f64)>,
++        /// Item that is lifted right now
++        pub(super) annot_reorder_item: RefCell<Option<gtk::Widget>>,
++        pub(super) annot_reorder_snapshot: RefCell<Vec<String>>,
++        pub(super) annot_reorder_lifted: Cell<bool>,
++        #[template_child]
+         pub(super) zoom_toolbar: TemplateChild<gtk::Box>,
+ 
+         // Ink and text tools
+@@ -358,6 +402,10 @@ mod imp {
+             self.text_font_popover.set_offset(-8, 0);
+             self.text_color_popover.set_offset(-8, 0);
+             self.setup_annot_toolbar_drag();
++            self.setup_annot_toolbar_reorder();
++        }
++        fn dispose(&self) {
++            self.annot_order_popover.unparent();
+         }
+     }
+ 
+@@ -521,7 +569,7 @@ mod imp {
+                     // tool switcher keep their taps
+                     let mut on_grip = false;
+                     let toolbar: &gtk::Widget = obj.annot_toolbar.upcast_ref();
+-                    let mut widget = overlay.pick(x, y, gtk::PickFlags::DEFAULT);
++                    let mut widget = overlay.pick(x, y, gtk::PickFlags::INSENSITIVE);
+                     while let Some(w) = widget {
+                         if &w == toolbar {
+                             on_grip = true;
+@@ -583,6 +631,440 @@ mod imp {
+             overlay.add_controller(drag);
+         }
+ 
++        /// Names of the reorderable items in their current order
++        fn annot_order(&self) -> Vec<String> {
++            let mut order = Vec::new();
++            let mut child = self.annot_items.first_child();
++            while let Some(w) = child {
++                let name = w.widget_name();
++                if ANNOT_DEFAULT_ORDER.contains(&name.as_str()) {
++                    order.push(name.to_string());
++                }
++                child = w.next_sibling();
++            }
++            order
++        }
++        fn annot_item(&self, name: &str) -> Option<gtk::Widget> {
++            let mut child = self.annot_items.first_child();
++            while let Some(w) = child {
++                if w.widget_name() == name {
++                    return Some(w);
++                }
++                child = w.next_sibling();
++            }
++            None
++        }
++        /// Reorderable items that are currently shown, in order
++        fn annot_visible_items(&self) -> Vec<gtk::Widget> {
++            let mut items = Vec::new();
++            let mut child = self.annot_items.first_child();
++            while let Some(w) = child {
++                if w.is_visible() && ANNOT_DEFAULT_ORDER.contains(&w.widget_name().as_str()) {
++                    items.push(w.clone());
++                }
++                child = w.next_sibling();
++            }
++            items
++        }
++        /// The separators only make sense in the default order, so they are hidden
++        /// as soon as the user has changed it
++        fn update_annot_separators(&self) {
++            let default = self
++                .annot_order()
++                .iter()
++                .map(String::as_str)
++                .eq(ANNOT_DEFAULT_ORDER.iter().copied());
++            self.annot_sep_history.set_visible(default);
++            self.annot_sep_tools.set_visible(default);
++            if default {
++                if let Some(redo) = self.annot_item("annot-redo") {
++                    self.annot_items
++                        .reorder_child_after(&self.annot_sep_history.get(), Some(&redo));
++                }
++                if let Some(radius) = self.annot_item("annot-eraser-radius") {
++                    self.annot_items
++                        .reorder_child_after(&self.annot_sep_tools.get(), Some(&radius));
++                }
++            }
++        }
++        /// Apply an order; unknown and duplicate names are dropped, missing ones are
++        /// appended in the default order
++        fn apply_annot_order(&self, order: &[String]) {
++            let mut names: Vec<String> = Vec::new();
++            for n in order {
++                if ANNOT_DEFAULT_ORDER.contains(&n.as_str()) && !names.contains(n) {
++                    names.push(n.clone());
++                }
++            }
++            for d in ANNOT_DEFAULT_ORDER {
++                if !names.iter().any(|n| n == d) {
++                    names.push(d.to_string());
++                }
++            }
++            let mut prev: Option<gtk::Widget> = None;
++            for n in &names {
++                if let Some(w) = self.annot_item(n) {
++                    self.annot_items.reorder_child_after(&w, prev.as_ref());
++                    prev = Some(w);
++                }
++            }
++            self.update_annot_separators();
++        }
++        fn save_annot_order(&self) {
++            use glib::prelude::ToVariant;
++            let mut order = self.annot_order();
++            if order
++                .iter()
++                .map(String::as_str)
++                .eq(ANNOT_DEFAULT_ORDER.iter().copied())
++            {
++                // Empty means the default order
++                order.clear();
++            }
++            let _ = self
++                .default_settings
++                .set_value("annot-toolbar-order", &order.to_variant());
++            self.default_settings.apply();
++        }
++        /// The reorderable item or the edit button under a press, if any
++        fn annot_target_at(&self, overlay: &gtk::Overlay, x: f64, y: f64) -> Option<gtk::Widget> {
++            let items: &gtk::Widget = self.annot_items.upcast_ref();
++            let edit: &gtk::Widget = self.draw_button.upcast_ref();
++            let mut widget = overlay.pick(x, y, gtk::PickFlags::INSENSITIVE);
++            while let Some(w) = widget {
++                if &w == edit {
++                    return Some(w);
++                }
++                if w.parent().as_ref() == Some(items) {
++                    return ANNOT_DEFAULT_ORDER
++                        .contains(&w.widget_name().as_str())
++                        .then_some(w);
++                }
++                widget = w.parent();
++            }
++            None
++        }
++        fn annot_lift(&self, item: &gtk::Widget) {
++            *self.annot_reorder_snapshot.borrow_mut() = self.annot_order();
++            item.add_css_class("annot-lifted");
++            *self.annot_reorder_item.borrow_mut() = Some(item.clone());
++            self.annot_reorder_lifted.set(true);
++        }
++        /// Ends a lift. Returns whether there was one. `restore` puts the items back
++        /// where they were when the lift started.
++        fn annot_drop(&self, restore: bool) -> bool {
++            if !self.annot_reorder_lifted.replace(false) {
++                return false;
++            }
++            if let Some(item) = self.annot_reorder_item.take() {
++                item.remove_css_class("annot-lifted");
++            }
++            if restore {
++                let snapshot = self.annot_reorder_snapshot.take();
++                self.apply_annot_order(&snapshot);
++            } else {
++                self.update_annot_separators();
++            }
++            true
++        }
++        /// Move the lifted item to where the pointer is (overlay coordinates)
++        fn annot_lift_move(&self, overlay: &gtk::Overlay, px: f64, py: f64) {
++            let Some(item) = self.annot_reorder_item.borrow().clone() else {
++                return;
++            };
++            let Some(point) = overlay.compute_point(
++                &self.annot_items.get(),
++                &gtk::graphene::Point::new(px as f32, py as f32),
++            ) else {
++                return;
++            };
++            let y = point.y() as f64;
++            let others: Vec<gtk::Widget> = self
++                .annot_visible_items()
++                .into_iter()
++                .filter(|w| w != &item)
++                .collect();
++            // Position the item takes among the other visible items
++            let target = others
++                .iter()
++                .filter(|w| {
++                    w.compute_bounds(&self.annot_items.get())
++                        .is_some_and(|b| ((b.y() + b.height() / 2.0) as f64) < y)
++                })
++                .count();
++            let mut before = 0;
++            let mut child = self.annot_items.first_child();
++            while let Some(w) = child {
++                if w == item {
++                    break;
++                }
++                if others.contains(&w) {
++                    before += 1;
++                }
++                child = w.next_sibling();
++            }
++            if target == before {
++                return;
++            }
++            let sibling = if target == 0 {
++                None
++            } else {
++                others.get(target - 1)
++            };
++            self.annot_items.reorder_child_after(&item, sibling);
++        }
++        /// Alt+Up / Alt+Down: move the focused item by one visible slot
++        fn annot_move_focused(&self, up: bool) {
++            let items: &gtk::Widget = self.annot_items.upcast_ref();
++            let Some(mut item) = self.annot_items.root().and_then(|r| r.focus()) else {
++                return;
++            };
++            while item.parent().as_ref() != Some(items) {
++                let Some(parent) = item.parent() else {
++                    return;
++                };
++                item = parent;
++            }
++            let visible = self.annot_visible_items();
++            let Some(i) = visible.iter().position(|w| w == &item) else {
++                return;
++            };
++            let j = if up {
++                if i == 0 {
++                    return;
++                }
++                i - 1
++            } else {
++                if i + 1 >= visible.len() {
++                    return;
++                }
++                i + 1
++            };
++            if up {
++                let sibling = if j == 0 { None } else { visible.get(j - 1) };
++                self.annot_items.reorder_child_after(&item, sibling);
++            } else {
++                self.annot_items.reorder_child_after(&item, visible.get(j));
++            }
++            self.update_annot_separators();
++            self.save_annot_order();
++            let message = format!("{} {} / {}", gettext("Moved to position"), j + 1, visible.len());
++            item.announce(&message, gtk::AccessibleAnnouncementPriority::Medium);
++        }
++        fn show_annot_order_popover(&self) {
++            let side = if self.annot_toolbar_fraction().0 >= 0.5 {
++                gtk::PositionType::Left
++            } else {
++                gtk::PositionType::Right
++            };
++            self.annot_order_popover.set_position(side);
++            self.annot_order_popover.popup();
++        }
++        /// Keep the tool buttons and the model's active tool in sync
++        fn setup_annot_tool_buttons(&self) {
++            let Some(annotation_model) = self.model.annotation_model() else {
++                return;
++            };
++            let buttons: Vec<(&'static str, gtk::ToggleButton)> = vec![
++                ("text", self.annot_tool_text.get()),
++                ("pencil", self.annot_tool_pencil.get()),
++                ("highlighter", self.annot_tool_highlighter.get()),
++                ("eraser", self.annot_tool_eraser.get()),
++            ];
++            for (name, button) in &buttons {
++                let name: &'static str = *name;
++                button.connect_toggled(glib::clone!(
++                    #[weak]
++                    annotation_model,
++                    move |button| {
++                        if button.is_active()
++                            && annotation_model.property::<String>("active-tool-str") != name
++                        {
++                            annotation_model.set_property("active-tool-str", name);
++                        }
++                    }
++                ));
++            }
++            let sync = move |model: &glib::Object| {
++                let active = model.property::<String>("active-tool-str");
++                for (name, button) in &buttons {
++                    if active == *name && !button.is_active() {
++                        button.set_active(true);
++                    }
++                }
++            };
++            sync(annotation_model.upcast_ref::<glib::Object>());
++            annotation_model.connect_notify_local(Some("active-tool-str"), move |m, _| {
++                sync(m.upcast_ref::<glib::Object>())
++            });
++        }
++        fn setup_annot_toolbar_reorder(&self) {
++            self.annot_order_popover.set_parent(&self.draw_button.get());
++            self.setup_annot_tool_buttons();
++            // Saved order
++            let stored = self
++                .default_settings
++                .value("annot-toolbar-order")
++                .get::<Vec<String>>()
++                .unwrap_or_default();
++            self.apply_annot_order(&stored);
++            // Help text for assistive technologies
++            let description =
++                gettext("Long press and drag, or press Alt+Up or Alt+Down, to change the position");
++            for name in ANNOT_DEFAULT_ORDER {
++                if let Some(w) = self.annot_item(name) {
++                    w.update_property(&[gtk::accessible::Property::Description(&description)]);
++                }
++            }
++            // Reset
++            self.annot_reset_order.connect_clicked(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                move |_| {
++                    obj.annot_order_popover.popdown();
++                    obj.apply_annot_order(&[]);
++                    obj.save_annot_order();
++                }
++            ));
++            // Keyboard: Alt+Up/Down moves, Menu or Shift+F10 opens the reset popover
++            let key = gtk::EventControllerKey::new();
++            key.connect_key_pressed(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                #[upgrade_or]
++                glib::Propagation::Proceed,
++                move |_, keyval, _, state| {
++                    let alt = state.contains(gdk::ModifierType::ALT_MASK);
++                    let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
++                    if alt && (keyval == gdk::Key::Up || keyval == gdk::Key::Down) {
++                        obj.annot_move_focused(keyval == gdk::Key::Up);
++                        glib::Propagation::Stop
++                    } else if keyval == gdk::Key::Menu || (shift && keyval == gdk::Key::F10) {
++                        obj.show_annot_order_popover();
++                        glib::Propagation::Stop
++                    } else {
++                        glib::Propagation::Proceed
++                    }
++                }
++            ));
++            self.annot_items.add_controller(key);
++            let Some(overlay) = self
++                .annot_toolbar
++                .parent()
++                .and_downcast::<gtk::Overlay>()
++            else {
++                return;
++            };
++            // Long press + drag. Both gestures sit on the overlay in the capture phase
++            // and share their state. A press that does not start on an item is denied
++            // right away, which also stops the long press timer, so the document keeps
++            // scrolling, zooming and receiving pen input. A press on an item claims
++            // nothing until the long press fires, so a tap still reaches the button.
++            let long_press = gtk::GestureLongPress::new();
++            long_press.set_propagation_phase(gtk::PropagationPhase::Capture);
++            long_press.set_button(gdk::BUTTON_PRIMARY);
++            let drag = gtk::GestureDrag::new();
++            drag.set_propagation_phase(gtk::PropagationPhase::Capture);
++            drag.set_button(gdk::BUTTON_PRIMARY);
++            drag.group_with(&long_press);
++            drag.connect_drag_begin(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                #[weak]
++                overlay,
++                move |gesture, x, y| {
++                    obj.annot_drop(true);
++                    match obj.annot_target_at(&overlay, x, y) {
++                        Some(target) => {
++                            *obj.annot_reorder_armed.borrow_mut() = Some(target);
++                            obj.annot_reorder_start.set((x, y));
++                        }
++                        None => {
++                            *obj.annot_reorder_armed.borrow_mut() = None;
++                            gesture.set_state(gtk::EventSequenceState::Denied);
++                        }
++                    }
++                }
++            ));
++            long_press.connect_pressed(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                move |gesture, _, _| {
++                    let Some(target) = obj.annot_reorder_armed.borrow().clone() else {
++                        return;
++                    };
++                    // Claiming cancels the click on the button below
++                    gesture.set_state(gtk::EventSequenceState::Claimed);
++                    if &target == obj.draw_button.upcast_ref::<gtk::Widget>() {
++                        obj.show_annot_order_popover();
++                    } else {
++                        obj.annot_lift(&target);
++                    }
++                }
++            ));
++            drag.connect_drag_update(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                #[weak]
++                overlay,
++                move |_, dx, dy| {
++                    if !obj.annot_reorder_lifted.get() {
++                        return;
++                    }
++                    let (sx, sy) = obj.annot_reorder_start.get();
++                    let (px, py) = (sx + dx, sy + dy);
++                    let r = obj.annot_toolbar_rect(&overlay);
++                    let m = ANNOT_REORDER_CANCEL_MARGIN;
++                    if px < r.x() as f64 - m
++                        || px > (r.x() + r.width()) as f64 + m
++                        || py < r.y() as f64 - m
++                        || py > (r.y() + r.height()) as f64 + m
++                    {
++                        // The press left the bar: put everything back
++                        obj.annot_drop(true);
++                        return;
++                    }
++                    obj.annot_lift_move(&overlay, px, py);
++                }
++            ));
++            drag.connect_drag_end(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                move |_, _, _| {
++                    if obj.annot_drop(false) {
++                        obj.save_annot_order();
++                    }
++                    *obj.annot_reorder_armed.borrow_mut() = None;
++                }
++            ));
++            drag.connect_cancel(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                move |_, _| {
++                    obj.annot_drop(true);
++                    *obj.annot_reorder_armed.borrow_mut() = None;
++                }
++            ));
++            overlay.add_controller(long_press);
++            overlay.add_controller(drag);
++            // Right click on an item or the edit button: reset popover for mouse users
++            let context = gtk::GestureClick::new();
++            context.set_propagation_phase(gtk::PropagationPhase::Capture);
++            context.set_button(gdk::BUTTON_SECONDARY);
++            context.connect_pressed(glib::clone!(
++                #[weak(rename_to = obj)]
++                self,
++                #[weak]
++                overlay,
++                move |gesture, _, x, y| {
++                    if obj.annot_target_at(&overlay, x, y).is_some() {
++                        gesture.set_state(gtk::EventSequenceState::Claimed);
++                        obj.show_annot_order_popover();
++                    }
++                }
++            ));
++            overlay.add_controller(context);
++        }
+         fn save_settings(&self) {
+             use glib::translate::IntoGlib;
+ 
+-- 
+2.54.0 (Apple Git-157)
+

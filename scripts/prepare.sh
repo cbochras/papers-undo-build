@@ -3,7 +3,7 @@
 #   - Fedora dist-git papers.spec at a pinned commit (papers-51.1-1.fc45)
 #   - checksum-verified upstream tarball and Fedora vendor tarball
 #   - our patches added as Patch1001.. lines
-#   - Release set to 1%{?dist}.yb3, explicit changelog entry
+#   - Release set to 1%{?dist}.yb4, explicit changelog entry
 #
 # Usage: scripts/prepare.sh [OUTPUT_DIR]     (default: ./build)
 # Needs: bash, git, curl, python3, sha256sum or shasum.
@@ -29,8 +29,8 @@ VENDOR="papers-51.1-vendor.tar.xz"
 VENDOR_SHA512="cbe77ffd6d9fd0e2eef6672b3b9a33db71e4307b1096642d2ff96556e38c6a616d65a04a7a7fed5ee312b4aa2acc8ac52f666a7ef7d37ea93f9c2caf8ce577b6"
 VENDOR_URL="https://src.fedoraproject.org/repo/pkgs/rpms/papers/${VENDOR}/sha512/${VENDOR_SHA512}/${VENDOR}"
 
-RELEASE_LINE='Release:        1%{?dist}.yb3'
-CHANGELOG_VERSION="51.1-1.yb3"
+RELEASE_LINE='Release:        1%{?dist}.yb4'
+CHANGELOG_VERSION="51.1-1.yb4"
 # ---------------------------------------------------------------------------
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -118,7 +118,7 @@ if not m:
 if "%autosetup -p1" not in spec or re.search(r"(?m)^%patch", spec):
     sys.exit("unexpected %prep: expected %autosetup -p1 and no %patch macros")
 files = os.environ["PATCH_FILES"].split()
-lines = ["# Touch UI: Undo/Redo buttons, vertical annotation toolbar, #707 guard"]
+lines = ["# Touch UI: Undo/Redo buttons, movable and reorderable annotation toolbar, #707 guard"]
 for i, f in enumerate(files):
     lines.append("Patch%d:%s%s" % (1001 + i, " " * (16 - len("Patch%d:" % (1001 + i))), f))
 spec = spec[: m.end()] + "\n" + "\n".join(lines) + spec[m.end():]
@@ -129,6 +129,7 @@ entry = (
     "- Add Undo and Redo buttons to the annotation toolbar\n"
     "- Make the annotation toolbar vertical and touch-sized\n"
     "- Make the annotation toolbar freely movable from a full-width drag handle\n"
+    "- Let the user reorder the annotation toolbar buttons by long press and drag, with a reset option\n"
     "- Do not register undo for removed attachment annotations (upstream #707)\n"
 ).format(date=os.environ["CL_DATE"], name=os.environ["CL_NAME"],
          mail=os.environ["CL_MAIL"], ver=os.environ["CHANGELOG_VERSION"])
@@ -143,7 +144,7 @@ echo
 echo "Prepared: $top"
 grep -n '^Release:\|^Patch[0-9]*:' "$SPEC_OUT"
 if command -v rpmdev-vercmp >/dev/null 2>&1; then
-	for pair in "0:51.1-1.fc45.yb1 0:51.1-1.fc45.yb3" "0:51.1-1.fc45 0:51.1-1.fc45.yb3" "0:51.1-1.fc45.yb3 0:51.2-1.fc45" "0:51.1-1.fc45.yb3 0:51.1-2.fc45"; do
+	for pair in "0:51.1-1.fc45.yb1 0:51.1-1.fc45.yb4" "0:51.1-1.fc45.yb3 0:51.1-1.fc45.yb4" "0:51.1-1.fc45 0:51.1-1.fc45.yb4" "0:51.1-1.fc45.yb4 0:51.2-1.fc45" "0:51.1-1.fc45.yb4 0:51.1-2.fc45"; do
 		# shellcheck disable=SC2086
 		rpmdev-vercmp $pair || true
 	done
