@@ -17,7 +17,7 @@ jobs:
       - name: Install build tools
         run: |
           dnf -y install git-core rpm-build rpmdevtools redhat-rpm-config \
-            dnf-plugins-core python3 curl tar xz cargo-rpm-macros rust-toolset
+            dnf-plugins-core python3 cargo-rpm-macros cargo rust
 
       - uses: actions/checkout@v4
         with:
