@@ -16,6 +16,10 @@ jobs:
     steps:
       - name: Install build tools
         run: |
+          # The container image sets tsflags=nodocs, which drops README.md from
+          # rust-*-devel crates that use include_str!("../README.md")
+          sed -i '/^tsflags/d' /etc/dnf/dnf.conf /etc/dnf/dnf5.conf 2>/dev/null || true
+          grep -rn tsflags /etc/dnf /usr/share/dnf5 2>/dev/null || true
           dnf -y install git-core rpm-build rpmdevtools redhat-rpm-config \
             dnf-plugins-core python3 cargo-rpm-macros cargo rust
 
