@@ -5,28 +5,24 @@ Patched build of GNOME Papers 51.1 for Fedora 45, for a touch tablet
 installs anything by itself.
 
 ## What it changes
+Current release: `51.1-1.fc45.yb4`, patches 0001 to 0006, applied in order to the
+Papers 51.1 tarball.
 
-1. **Undo and Redo buttons** in the annotation toolbar (the pen/highlighter
-   toolbar that opens with the edit button). Ctrl+Z and Ctrl+Shift+Z still work.
-   Both buttons are greyed out when there is nothing to undo or redo.
-2. **Vertical toolbar** docked on the right edge, vertically centred, with
-   buttons of at least 48 px. Tool option popovers open to the left. While the
-   edit tools are open, the zoom buttons move left of the toolbar.
-3. **Crash guard for upstream issue #707** (crash on undo after removing an
-   annotation): removing a file-attachment annotation is no longer undoable and
-   its "Annotation deleted" toast has no Undo button. Everything else is
-   unchanged. See `patches/0001-*.patch` for the reasoning.
-
-Patches (apply in order to the 51.1 tag or the 51.1 tarball):
-
-| File | Content |
+| Patch | What it does |
 |---|---|
-| `0001-libview-Don-t-register-undo-...patch` | #707 guard |
-| `0002-libview-Add-can-undo-and-can-redo-...patch` | `can-undo`/`can-redo` properties on `PpsUndoContext` |
-| `0003-shell-Add-undo-and-redo-buttons-...patch` | the two buttons |
-| `0004-shell-Make-the-annotation-toolbar-vertical-...patch` | vertical, 48 px layout |
-| `0005-shell-Make-the-annotation-toolbar-freely-...patch` | draggable toolbar: grip at the top, position kept in the `annot-toolbar-position` key of `org.gnome.Papers.Default` (fractions of the free space, so it is clamped on resize/rotation; an out-of-range value means the centre of the right edge); tool popovers open left when the bar is on the right half, right otherwise |
-| `0006-shell-Let-the-user-reorder-the-annotation-toolbar-bu...patch` | reorderable toolbar buttons: long press an item to lift it, drag up or down, release to drop (tap still acts). Handle and edit button stay on top. Order kept in the `annot-toolbar-order` key (empty = default). Separators show only in the default order. "Reset toolbar order": long press the edit button, right click an item, or Menu key. Alt+Up/Alt+Down moves the focused item. The four tools are now separate round buttons instead of one joined group |
+| `0001-libview-Don-t-register-undo-...patch` | Guard for upstream #707 (crash on undo after removing an annotation): removing a file-attachment annotation is no longer undoable, and its "Annotation deleted" toast has no Undo button. Everything else is unchanged. |
+| `0002-libview-Add-can-undo-and-can-redo-...patch` | Read-only `can-undo` and `can-redo` properties on `PpsUndoContext`. |
+| `0003-shell-Add-undo-and-redo-buttons-...patch` | Undo and Redo buttons in the annotation toolbar, wired to `doc.undo` and `doc.redo`. They grey out when there is nothing to undo or redo. Ctrl+Z and Ctrl+Shift+Z still work. |
+| `0004-shell-Make-the-annotation-toolbar-vertical-...patch` | Vertical toolbar docked on the right edge, vertically centred. Tool popovers open to the left. While the edit tools are open, the zoom buttons move left of the toolbar. |
+| `0005-shell-Make-the-annotation-toolbar-freely-...patch` | Movable toolbar. Dragging the handle or any toolbar background that is not a button moves it. The position is kept in the `annot-toolbar-position` key of `org.gnome.Papers.Default` as fractions of the free space, so it is clamped on resize and rotation (an out-of-range value means the centre of the right edge). Popovers open left when the bar is on the right half, right otherwise. |
+| `0006-shell-Let-the-user-reorder-the-annotation-toolbar-bu...patch` | Smaller 38 px buttons, a full-width drag handle, and the edit button on top under the handle. Long press (500 ms) a tool button to lift it, drag to a new place, release to drop; a tap still acts. The handle and edit button stay on top. Order is kept in the `annot-toolbar-order` key (empty means default). Separators show only in the default order. "Reset order": long press the edit button, right click an item, or press the Menu key. Alt+Up and Alt+Down move the focused button. |
+
+## Screenshot
+![Expanded vertical annotation toolbar on the right edge of a PDF page](docs/screenshot.png)
+
+The image shows the expanded toolbar on the right edge of a PDF page. From top to
+bottom: drag handle, close (x), Undo, Redo, highlighter, freehand pen, pen, text,
+eraser, colour swatch. (`docs/screenshot.png` is added by the repository owner.)
 
 ## How the build works
 
@@ -39,7 +35,7 @@ Patches (apply in order to the 51.1 tag or the 51.1 tarball):
   against the sha512 in dist-git. The vendor tarball that the spec lists as
   `Source1` (unused on Fedora) is fetched from Fedora's lookaside cache and
   sha512-verified so that `rpmbuild` finds every source.
-* Our patches are added as `Patch1001`..`Patch1005`. The spec uses
+* Our patches are added as `Patch1001`..`Patch1006`. The spec uses
   `%autosetup -p1`, which applies every `PatchN:` line, so `%prep` is untouched.
 * `Release` becomes `1%{?dist}.yb4` (full version `51.1-1.fc45.yb4`). RPM
   compares `1.fc45` < `1.fc45.yb4` (the extra trailing segment wins), so this
@@ -139,5 +135,14 @@ rpmbuild -ba --define "_topdir $PWD" SPECS/papers.spec
 * The RPMs are unsigned and come from this repository, not from Fedora.
 * Fedora updates replace the build unless locked (see above).
 * `papers` and `papers-libs` have to match exactly (ABI/properties).
-* The code was not compiled or run when this repository was prepared. See
-  `papers-undo-report.md` in the parent folder for what was and was not verified.
+* The build is for Fedora 45 and Papers 51.1 only. It has been tried on one
+  Lenovo Yoga Book YB1-X91F; other devices, Flatpak and RTL layouts are untested.
+
+## Maintenance
+Versionlock blocks Papers security updates from Fedora. For each Fedora Papers
+update, rebuild the patches against the new version (update the pins in
+`scripts/prepare.sh`, run the workflow, unlock, install, lock again), or roll back
+to Fedora's package.
+
+## Licensing
+See `LICENSE-NOTE.md` for the licensing notes.
