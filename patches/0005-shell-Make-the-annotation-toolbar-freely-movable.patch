@@ -1,12 +1,17 @@
-From 86e2add604a94f22a50845d56b5dbf22eecb6685 Mon Sep 17 00:00:00 2001
+From 4cb7c35c364578c1277207dd0a27739577ebc180 Mon Sep 17 00:00:00 2001
 From: Cherifa Bochra Soltani <besho22.bcuc@gmail.com>
-Date: Sat, 19 Dec 2026 18:31:16 +0300
+Date: Sat, 19 Dec 2026 19:11:12 +0300
 Subject: [PATCH 5/5] shell: Make the annotation toolbar freely movable
 
 The vertical annotation toolbar is docked on the right edge, which gets
-in the way of the document and of the zoom buttons. Add a grip at the
-top of the bar that can be dragged with a finger, pen or mouse to place
-the toolbar anywhere over the document view.
+in the way of the document and of the zoom buttons. Add a full-width
+handle with a centred pill at the top of the bar. The bar can be dragged
+with a finger, pen or mouse from the handle or from any part of its
+background that is not a button, so taps on the buttons still work. The
+toolbar can then be placed anywhere over the document view.
+
+The edit (collapse/expand) button sits directly below the handle, above
+Undo, Redo and the tools. Tool buttons are 38 px with 2 px spacing.
 
 The position is kept as fractions of the free space, so it stays inside
 the visible area when the window is resized or rotated, and is saved in
@@ -16,10 +21,10 @@ tool popovers open to the left when the toolbar is on the right half
 and to the right when it is on the left half.
 ---
  data/org.gnome.Papers.gschema.xml     |   5 +
- shell/resources/papers.css            |   6 +
- shell/resources/pps-document-view.blp |  14 +++
- shell/src/document_view.rs            | 151 ++++++++++++++++++++++++++
- 4 files changed, 176 insertions(+)
+ shell/resources/papers.css            |  16 ++-
+ shell/resources/pps-document-view.blp |  44 +++++--
+ shell/src/document_view.rs            | 165 ++++++++++++++++++++++++++
+ 4 files changed, 215 insertions(+), 15 deletions(-)
 
 diff --git a/data/org.gnome.Papers.gschema.xml b/data/org.gnome.Papers.gschema.xml
 index 46f42b3..0e1c463 100644
@@ -38,32 +43,43 @@ index 46f42b3..0e1c463 100644
        <default>0.0</default>
        <summary>Last placed signature scale</summary>
 diff --git a/shell/resources/papers.css b/shell/resources/papers.css
-index fe85edd..7a0fdad 100644
+index fe85edd..acaac5d 100644
 --- a/shell/resources/papers.css
 +++ b/shell/resources/papers.css
-@@ -75,6 +75,12 @@ pps-view.inverted {
-     min-height: 48px;
+@@ -71,10 +71,22 @@ pps-view.inverted {
+ .annot-toolbar button.circular,
+ .annot-toolbar menubutton > button,
+ .annot-toolbar toggle-group > toggle {
+-    min-width: 48px;
+-    min-height: 48px;
++    min-width: 38px;
++    min-height: 38px;
  }
  
 +/* Grip used to drag the annotation toolbar */
 +.annot-grip {
-+    min-width: 48px;
-+    min-height: 24px;
-+    opacity: 0.6;
++    min-width: 38px;
++    min-height: 30px;
++}
++.annot-grip-pill {
++    min-width: 28px;
++    min-height: 4px;
++    border-radius: 9999px;
++    background-color: currentColor;
++    opacity: 0.45;
 +}
  .padded > * > * {
      padding:6px;
  }
 diff --git a/shell/resources/pps-document-view.blp b/shell/resources/pps-document-view.blp
-index 18b4c91..761dde4 100644
+index 18b4c91..b43ff57 100644
 --- a/shell/resources/pps-document-view.blp
 +++ b/shell/resources/pps-document-view.blp
-@@ -329,6 +329,20 @@ template $PpsDocumentView: Adw.BreakpointBin {
+@@ -329,11 +329,41 @@ template $PpsDocumentView: Adw.BreakpointBin {
                    "card",
                  ]
  
 +                Box annot_grip {
-+                  halign: center;
 +                  tooltip-text: _("Move toolbar");
 +                  styles [
 +                    "annot-grip",
@@ -71,16 +87,58 @@ index 18b4c91..761dde4 100644
 +                  accessibility {
 +                    label: _("Move toolbar");
 +                  }
-+                  Image {
-+                    icon-name: "list-drag-handle-symbolic";
-+                    pixel-size: 16;
++                  Box {
++                    halign: center;
++                    valign: center;
++                    hexpand: true;
++                    vexpand: true;
++                    styles [
++                      "annot-grip-pill",
++                    ]
 +                  }
++                }
++                Button draw_button {
++                  styles [
++                    "circular",
++                    "flat",
++                  ]
++
++                  halign: center;
++                  valign: center;
++                  action-name: "doc.toggle-edit-mode";
++                  icon-name: "document-edit-symbolic";
++                  tooltip-text: _("Edit Document");
 +                }
                  Revealer draw_revealer {
                    transition-type: slide_up;
  
+                   Box {
+-                    spacing: 4;
++                    spacing: 2;
+                     margin-start: 0;
+                     orientation: vertical;
+ 
+@@ -531,18 +561,6 @@ template $PpsDocumentView: Adw.BreakpointBin {
+                   }
+                 }
+ 
+-                Button draw_button {
+-                  styles [
+-                    "circular",
+-                    "flat",
+-                  ]
+-
+-                  halign: center;
+-                  valign: center;
+-                  action-name: "doc.toggle-edit-mode";
+-                  icon-name: "document-edit-symbolic";
+-                  tooltip-text: _("Edit Document");
+-                }
+               }
+             }
+ 
 diff --git a/shell/src/document_view.rs b/shell/src/document_view.rs
-index ef37684..fc2f2f7 100644
+index ef37684..382b942 100644
 --- a/shell/src/document_view.rs
 +++ b/shell/src/document_view.rs
 @@ -74,6 +74,11 @@ mod imp {
@@ -103,7 +161,7 @@ index ef37684..fc2f2f7 100644
          }
      }
  
-@@ -418,6 +424,151 @@ mod imp {
+@@ -418,6 +424,165 @@ mod imp {
              self.document().is_none()
          }
  
@@ -200,10 +258,24 @@ index ef37684..fc2f2f7 100644
 +                #[weak]
 +                overlay,
 +                move |gesture, x, y| {
-+                    let on_grip = obj
-+                        .annot_grip
-+                        .compute_bounds(&overlay)
-+                        .is_some_and(|b| b.contains_point(&graphene::Point::new(x as f32, y as f32)));
++                    // Drag from the grip or from any bar background; buttons and the
++                    // tool switcher keep their taps
++                    let mut on_grip = false;
++                    let toolbar: &gtk::Widget = obj.annot_toolbar.upcast_ref();
++                    let mut widget = overlay.pick(x, y, gtk::PickFlags::DEFAULT);
++                    while let Some(w) = widget {
++                        if &w == toolbar {
++                            on_grip = true;
++                            break;
++                        }
++                        if w.is::<gtk::Button>()
++                            || w.is::<gtk::MenuButton>()
++                            || w.is::<adw::ToggleGroup>()
++                        {
++                            break;
++                        }
++                        widget = w.parent();
++                    }
 +                    if !on_grip {
 +                        gesture.set_state(gtk::EventSequenceState::Denied);
 +                        return;

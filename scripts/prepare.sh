@@ -3,7 +3,7 @@
 #   - Fedora dist-git papers.spec at a pinned commit (papers-51.1-1.fc45)
 #   - checksum-verified upstream tarball and Fedora vendor tarball
 #   - our patches added as Patch1001.. lines
-#   - Release set to 1%{?dist}.yb2, explicit changelog entry
+#   - Release set to 1%{?dist}.yb3, explicit changelog entry
 #
 # Usage: scripts/prepare.sh [OUTPUT_DIR]     (default: ./build)
 # Needs: bash, git, curl, python3, sha256sum or shasum.
@@ -29,8 +29,8 @@ VENDOR="papers-51.1-vendor.tar.xz"
 VENDOR_SHA512="cbe77ffd6d9fd0e2eef6672b3b9a33db71e4307b1096642d2ff96556e38c6a616d65a04a7a7fed5ee312b4aa2acc8ac52f666a7ef7d37ea93f9c2caf8ce577b6"
 VENDOR_URL="https://src.fedoraproject.org/repo/pkgs/rpms/papers/${VENDOR}/sha512/${VENDOR_SHA512}/${VENDOR}"
 
-RELEASE_LINE='Release:        1%{?dist}.yb2'
-CHANGELOG_VERSION="51.1-1.yb2"
+RELEASE_LINE='Release:        1%{?dist}.yb3'
+CHANGELOG_VERSION="51.1-1.yb3"
 # ---------------------------------------------------------------------------
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -128,7 +128,7 @@ entry = (
     "* {date} {name} <{mail}> - {ver}\n"
     "- Add Undo and Redo buttons to the annotation toolbar\n"
     "- Make the annotation toolbar vertical and touch-sized\n"
-    "- Make the annotation toolbar freely movable with a drag grip\n"
+    "- Make the annotation toolbar freely movable from a full-width drag handle\n"
     "- Do not register undo for removed attachment annotations (upstream #707)\n"
 ).format(date=os.environ["CL_DATE"], name=os.environ["CL_NAME"],
          mail=os.environ["CL_MAIL"], ver=os.environ["CHANGELOG_VERSION"])
@@ -143,7 +143,7 @@ echo
 echo "Prepared: $top"
 grep -n '^Release:\|^Patch[0-9]*:' "$SPEC_OUT"
 if command -v rpmdev-vercmp >/dev/null 2>&1; then
-	for pair in "0:51.1-1.fc45.yb1 0:51.1-1.fc45.yb2" "0:51.1-1.fc45 0:51.1-1.fc45.yb2" "0:51.1-1.fc45.yb2 0:51.2-1.fc45" "0:51.1-1.fc45.yb2 0:51.1-2.fc45"; do
+	for pair in "0:51.1-1.fc45.yb1 0:51.1-1.fc45.yb3" "0:51.1-1.fc45 0:51.1-1.fc45.yb3" "0:51.1-1.fc45.yb3 0:51.2-1.fc45" "0:51.1-1.fc45.yb3 0:51.1-2.fc45"; do
 		# shellcheck disable=SC2086
 		rpmdev-vercmp $pair || true
 	done

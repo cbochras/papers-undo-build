@@ -40,8 +40,8 @@ Patches (apply in order to the 51.1 tag or the 51.1 tarball):
   sha512-verified so that `rpmbuild` finds every source.
 * Our patches are added as `Patch1001`..`Patch1005`. The spec uses
   `%autosetup -p1`, which applies every `PatchN:` line, so `%prep` is untouched.
-* `Release` becomes `1%{?dist}.yb2` (full version `51.1-1.fc45.yb2`). RPM
-  compares `1.fc45` < `1.fc45.yb2` (the extra trailing segment wins), so this
+* `Release` becomes `1%{?dist}.yb3` (full version `51.1-1.fc45.yb3`). RPM
+  compares `1.fc45` < `1.fc45.yb3` (the extra trailing segment wins), so this
   build is newer than Fedora's `51.1-1.fc45`. It is older than Fedora
   `51.1-2.fc45` and `51.2-1.fc45`, so those would replace it (see "Keep Fedora
   from replacing it").
@@ -52,7 +52,7 @@ Patches (apply in order to the 51.1 tag or the 51.1 tarball):
 It can only be started by hand (`workflow_dispatch`), has `contents: read`, and
 uses no secrets. It runs `dnf builddep`, `rpmbuild -ba` (which also runs the
 spec's `%check`, i.e. `meson test`), and uploads the RPMs, the SRPM and
-`SHA256SUMS` as the artifact `papers-yb2-fc45`.
+`SHA256SUMS` as the artifact `papers-yb3-fc45`.
 
 ## Which RPMs to install
 
@@ -77,15 +77,15 @@ Download and unpack the artifact (see below), check the sums, then:
 ```
 cd ~/papers-rpms
 sha256sum -c SHA256SUMS
-sudo dnf install ./papers-51.1-1.fc45.yb2.x86_64.rpm \
-  ./papers-libs-51.1-1.fc45.yb2.x86_64.rpm \
-  ./papers-previewer-51.1-1.fc45.yb2.x86_64.rpm \
-  ./papers-thumbnailer-51.1-1.fc45.yb2.x86_64.rpm
+sudo dnf install ./papers-51.1-1.fc45.yb3.x86_64.rpm \
+  ./papers-libs-51.1-1.fc45.yb3.x86_64.rpm \
+  ./papers-previewer-51.1-1.fc45.yb3.x86_64.rpm \
+  ./papers-thumbnailer-51.1-1.fc45.yb3.x86_64.rpm
 ```
 
 (`sudo dnf install ./papers-*.rpm` also works if you first move the debuginfo,
 debugsource and `.src.rpm` files out of the folder.) Check with
-`rpm -q papers papers-libs`; both must show `51.1-1.fc45.yb2`.
+`rpm -q papers papers-libs`; both must show `51.1-1.fc45.yb3`.
 
 The RPMs are unsigned. If dnf refuses them because of the signature, add
 `--no-gpgchecks` to that one install command (only for files you downloaded from
@@ -120,7 +120,7 @@ sudo dnf distro-sync papers papers-libs papers-previewer papers-thumbnailer
 ```
 
 `distro-sync` moves the packages to the version in the enabled repositories, which
-includes downgrading `51.1-1.fc45.yb2` to `51.1-1.fc45` (or to whatever Fedora has
+includes downgrading `51.1-1.fc45.yb3` to `51.1-1.fc45` (or to whatever Fedora has
 now). Include `papers-nautilus` etc. if you installed them. Check with
 `rpm -q papers papers-libs`.
 
